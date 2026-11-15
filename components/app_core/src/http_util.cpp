@@ -149,6 +149,7 @@ const char* statusLine(int code) {
         case 409: return "409 Conflict";
         case 413: return "413 Payload Too Large";
         case 500: return "500 Internal Server Error";
+        case 502: return "502 Bad Gateway";
         case 503: return "503 Service Unavailable";
         default:  return "500 Internal Server Error";
     }

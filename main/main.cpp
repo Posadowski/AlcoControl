@@ -1,4 +1,3 @@
-#include <atomic>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -16,6 +15,7 @@ extern "C" void app_main();
 #include "api.hpp"
 #include "heater_manager.hpp"
 #include "http_util.hpp"
+#include "ota_core.hpp"
 #include "ota_manager.hpp"
 #include "web_ui.hpp"
 
@@ -44,36 +44,13 @@ private:
     HeaterManager& h_;
 };
 
-std::atomic<bool> g_wifiBusy{false};
-std::atomic<bool> g_otaBusy{false};
-
-struct WifiJob {
-    std::string ssid;
-    std::string password;
-};
-
-void wifiConnectTask(void* arg) {
-    {
-        std::unique_ptr<WifiJob> job(static_cast<WifiJob*>(arg));
-        OTAManager::instance().connectToWiFi(job->ssid, job->password);   // blocks until it joined or failed
-    }                                                    // the job is freed before the task deletes itself
-    g_wifiBusy = false;
-    vTaskDelete(nullptr);
-}
-
-void otaTask(void*) {
-    OTAManager::instance().performUpdate();              // restarts the chip on success
-    g_otaBusy = false;
-    vTaskDelete(nullptr);
-}
-
 void registerPageRoutes(Router& router) {
     router.add(Method::Get, "/", [](const Request&) { return Response::html(dashboardPage()); });
     router.add(Method::Get, "/wifi", [](const Request&) { return Response::html(wifiPage()); });
     router.add(Method::Get, "/ota", [](const Request&) { return Response::html(otaPage()); });
 }
 
-void registerNetworkRoutes(Router& router, IHeaterControl& heater) {
+void registerNetworkRoutes(Router& router) {
     router.add(Method::Get, "/api/wifi/scan", [](const Request&) {
         const auto networks = OTAManager::instance().scanNetworks();
         std::string out = "{\"networks\":[";
@@ -89,23 +66,18 @@ void registerNetworkRoutes(Router& router, IHeaterControl& heater) {
         return Response::json(out);
     });
 
-    // Joining a network blocks for seconds and can drop the access point the browser is using,
-    // so it runs in its own task and the request is answered right away.
+    // Joining a network takes seconds and can make the access point change channel, so it runs
+    // in its own task (owned by OTAManager) and the request is answered right away.
     router.add(Method::Post, "/api/wifi/connect", [](const Request& req) {
         const std::string* ssid = req.param("ssid");
         const std::string* pass = req.param("password");
         if (!ssid || ssid->empty() || ssid->size() > 32) return Response::error(400, "invalid ssid");
         if (pass && pass->size() > 63) return Response::error(400, "password too long");
-        if (g_wifiBusy.exchange(true)) return Response::error(409, "a connection attempt is already running");
-
-        auto* job = new WifiJob{*ssid, pass ? *pass : std::string()};
-        if (xTaskCreate(wifiConnectTask, "wifi_connect", 6144, job, 4, nullptr) != pdPASS) {
-            delete job;
-            g_wifiBusy = false;
-            return Response::error(500, "cannot start the connection task");
+        if (!OTAManager::instance().startConnectAsync(*ssid, pass ? *pass : std::string())) {
+            return Response::error(409, "a connection attempt is already running");
         }
         return Response::json(
-            "{\"message\":\"Connecting. The device may drop this access point while it joins the network.\"}", 202);
+            "{\"message\":\"Connecting. The access point may change channel while the device joins the network.\"}", 202);
     });
 
     router.add(Method::Get, "/api/ota/server", [](const Request&) {
@@ -115,35 +87,39 @@ void registerNetworkRoutes(Router& router, IHeaterControl& heater) {
     router.add(Method::Post, "/api/ota/server", [](const Request& req) {
         const std::string* url = req.param("server_url");
         if (!url || !isValidHttpUrl(*url)) return Response::error(400, "invalid server URL (http:// or https://)");
-        OTAManager::instance().setOTAServer(*url);
+        if (!OTAManager::instance().setOTAServer(*url)) return Response::error(500, "cannot save the server URL");
         return Response::json("{\"message\":\"Server URL saved\"}");
     });
 
     router.add(Method::Get, "/api/ota/check", [](const Request&) {
         auto& ota = OTAManager::instance();
-        if (!ota.isConnectedToStation()) return Response::error(409, "not connected to a WiFi network");
         const OTAResult result = ota.checkForUpdate();
-        const bool available = (result == OTAResult::SUCCESS);
-        return Response::json(std::string("{\"available\":") + (available ? "true" : "false") +
-                              ",\"message\":\"" + (available ? "Update available" : "No update or server unreachable") + "\"}");
+        const std::string msg = jsonEscape(ota.getUpdateStatus());
+        switch (result) {
+            case OTAResult::SUCCESS:       return Response::json("{\"available\":true,\"message\":\"" + msg + "\"}");
+            case OTAResult::UP_TO_DATE:    return Response::json("{\"available\":false,\"message\":\"" + msg + "\"}");
+            case OTAResult::NOT_CONNECTED: return Response::error(409, "not connected to a WiFi network");
+            case OTAResult::BUSY:          return Response::error(409, "a check or an update is already running");
+            default:                       return Response::error(502, ota.getUpdateStatus());
+        }
     });
 
-    router.add(Method::Post, "/api/ota/update", [&heater](const Request&) {
-        auto& ota = OTAManager::instance();
-        if (!ota.isConnectedToStation()) return Response::error(409, "not connected to a WiFi network");
-        if (g_otaBusy.exchange(true)) return Response::error(409, "an update is already running");
-        heater.stop();                                   // never flash firmware while the heater is on
-        if (xTaskCreate(otaTask, "ota_update", 8192, nullptr, 5, nullptr) != pdPASS) {
-            g_otaBusy = false;
-            return Response::error(500, "cannot start the update task");
+    // The heater is switched off by the hook registered in app_main(), whoever starts the update.
+    router.add(Method::Post, "/api/ota/update", [](const Request&) {
+        switch (OTAManager::instance().startUpdateAsync()) {
+            case OTAResult::SUCCESS:
+                return Response::json("{\"success\":true,\"message\":\"Update started, the heater will be switched off\"}");
+            case OTAResult::NOT_CONNECTED: return Response::error(409, "not connected to a WiFi network");
+            case OTAResult::BUSY:          return Response::error(409, "an update is already running");
+            case OTAResult::NETWORK_ERROR: return Response::error(400, "the OTA server URL is not set");
+            default:                       return Response::error(500, "cannot start the update task");
         }
-        return Response::json("{\"success\":true,\"message\":\"Heater stopped, update started\"}");
     });
 
     router.add(Method::Get, "/api/ota/progress", [](const Request&) {
-        auto& ota = OTAManager::instance();
-        return Response::json("{\"progress\":" + std::to_string(ota.getUpdateProgress()) +
-                              ",\"status\":\"" + jsonEscape(ota.getUpdateStatus()) + "\"}");
+        const auto s = OTAManager::instance().updateSnapshot();
+        return Response::json("{\"progress\":" + std::to_string(s.percent) + ",\"state\":\"" +
+                              alco::ota::toString(s.state) + "\",\"status\":\"" + jsonEscape(s.message) + "\"}");
     });
 }
 
@@ -152,7 +128,7 @@ void registerNetworkRoutes(Router& router, IHeaterControl& heater) {
 extern "C" void app_main() {
     using alco::core::OneWireRom;
 
-    // --- WiFi ---
+    // --- WiFi (access point + station) ---
     WifiManager::instance().init();
 
     // --- Heater ---
@@ -160,6 +136,11 @@ extern "C" void app_main() {
     heater_manager.init();
     static HeaterControl heaterControl(heater_manager);
     static TelemetryStore telemetry;
+
+    // --- OTA: never flash firmware with the heater on, whoever starts the update ---
+    OTAManager::instance().setBeforeUpdateHook([] { heater_manager.stop(); });
+    // Rejoin the network that worked last time (non-blocking; the result arrives through events).
+    OTAManager::instance().restoreSavedConnection();
 
     // --- DS18B20 bus ---
     auto bus = std::make_shared<alco::onewire::GpioOneWireTempBus>(
@@ -185,7 +166,7 @@ extern "C" void app_main() {
     auto& http = HttpServer::instance();
     registerPageRoutes(http.router());
     registerHeaterRoutes(http.router(), heaterControl, telemetry);
-    registerNetworkRoutes(http.router(), heaterControl);
+    registerNetworkRoutes(http.router());
     if (http.start() != ESP_OK) printf("HTTP server failed to start\n");
 
     if (kAutoStartHeater) {

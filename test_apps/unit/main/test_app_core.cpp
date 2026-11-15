@@ -171,6 +171,7 @@ TEST_CASE("Util: statusLine is a stable static string", "[app_core][util]")
     TEST_ASSERT_EQUAL_STRING("404 Not Found", statusLine(404));
     TEST_ASSERT_EQUAL_STRING("405 Method Not Allowed", statusLine(405));
     TEST_ASSERT_EQUAL_STRING("413 Payload Too Large", statusLine(413));
+    TEST_ASSERT_EQUAL_STRING("502 Bad Gateway", statusLine(502));
     TEST_ASSERT_EQUAL_STRING("500 Internal Server Error", statusLine(599));            // unknown -> 500
     TEST_ASSERT_TRUE(statusLine(404) == statusLine(404));                               // same pointer
 }
