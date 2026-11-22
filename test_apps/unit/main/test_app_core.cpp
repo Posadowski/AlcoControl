@@ -471,7 +471,7 @@ TEST_CASE("Ui: the pages only call endpoints that exist", "[app_core][ui][contra
 
     // routes registered in main.cpp (registerNetworkRoutes); keep this list in sync with it
     const std::set<std::string> network = {"/api/wifi/scan", "/api/wifi/connect", "/api/ota/server",
-                                           "/api/ota/check", "/api/ota/update", "/api/ota/progress"};
+                                           "/api/ota/check", "/api/ota/update", "/api/ota/progress", "/api/ota/boot"};
 
     const std::string pages[] = {dashboardPage(), wifiPage(), otaPage()};
     int checked = 0;

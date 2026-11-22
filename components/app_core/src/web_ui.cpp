@@ -95,6 +95,7 @@ async function connect(n){
 )HTML";
 
 const char kOta[] = R"HTML(
+<div class="card"><h2>This firmware</h2><p id="boot">-</p></div>
 <div class="card"><h2>Update server</h2>
 <input id="url" type="url" placeholder="http://host/path">
 <button onclick="save()">Save</button><p id="smsg"></p></div>
@@ -121,6 +122,11 @@ function poll(){
  },1000);
 }
 api('/api/ota/server').then(r=>{$('url').value=r.server_url||''});
+api('/api/ota/boot').then(r=>{
+ let t=(r.version||'?')+' ('+(r.state||'?')+')';
+ if(r.validated===false)t+=' - waiting for validation, the heater is blocked';
+ if(r.rolled_back_version)t+='. The last update ('+r.rolled_back_version+') was rolled back.';
+ $('boot').textContent=t});
 </script>
 )HTML";
 

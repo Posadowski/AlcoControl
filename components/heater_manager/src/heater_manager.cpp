@@ -79,7 +79,8 @@ void HeaterManager::controlLoop() {
         lastUs = nowUs;
 
         controller.step(static_cast<uint64_t>(nowUs / 1000), dt);
-
+        ++ticks_;
+        
         // Your sdkconfig has log level ERROR, so faults must be logged with ESP_LOGE.
         const Fault f = controller.fault();
         if (f != lastFault) {
