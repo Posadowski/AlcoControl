@@ -6,7 +6,11 @@
 
 namespace alco::core {
 
-using SensorCallback = std::function<void(const std::string& sensorId, const Reading&)>;
+using SensorCallback = std::function<void(
+    const std::string& sensorId,
+    const Reading& reading,
+    const Status& status
+)>;
 
 class ISubscription {
 public:

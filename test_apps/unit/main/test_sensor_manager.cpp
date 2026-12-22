@@ -80,20 +80,32 @@ TEST_CASE("SensorManager: subscribers get sensor id and value", "[sensor_mgr]")
     auto mgr = makeMgr();
     mgr->add(std::make_unique<MockSensor>("a", sa));
     mgr->add(std::make_unique<MockSensor>("b", sb));
-    mgr->subscribe([&c](const std::string& id, const Reading& r) {
-        if (id == "a") { ++c.a; c.lastA = r.value; }
-        else if (id == "b") { ++c.b; }
+    mgr->subscribe([&c](const std::string& id, const Reading& r, const Status& status) {
+        if (!status) {
+        c.flag = true;
+        return;
+        }
+
+        if (id == "a") {
+            ++c.a;
+            c.lastA = r.value;
+        }
+        else if (id == "b") {
+            ++c.b;
+        }
     });
+    
     mgr->start();
     sleepMs(200);
     mgr->stop();
-
+    TEST_ASSERT_FALSE(c.flag);
     TEST_ASSERT_TRUE(c.a >= 2);
     TEST_ASSERT_TRUE(c.b >= 2);
     TEST_ASSERT_EQUAL_FLOAT(11.0f, c.lastA);
 }
 
-TEST_CASE("SensorManager: failed read does not notify subscribers", "[sensor_mgr][error]")
+TEST_CASE("SensorManager: failed read notifies subscribers with error status",
+          "[sensor_mgr][error]")
 {
     auto st = std::make_shared<MockSensorState>();
     st->failRead = true;
@@ -101,13 +113,24 @@ TEST_CASE("SensorManager: failed read does not notify subscribers", "[sensor_mgr
 
     auto mgr = makeMgr();
     mgr->add(std::make_unique<MockSensor>("a", st));
-    mgr->subscribe([&c](const std::string&, const Reading&) { ++c.a; });
+    mgr->subscribe([&c](
+        const std::string&,
+        const Reading&,
+        const Status& status
+    ) {
+        ++c.a;
+        if (!status) {
+            c.flag = true;
+        }
+    });
+
     mgr->start();
     sleepMs(150);
     mgr->stop();
 
     TEST_ASSERT_TRUE(st->readCalls >= 2);
-    TEST_ASSERT_EQUAL_INT(0, c.a);
+    TEST_ASSERT_TRUE(c.a >= 2);
+    TEST_ASSERT_TRUE(c.flag);
 }
 
 TEST_CASE("SensorManager: unsubscribeAll stops notifications", "[sensor_mgr]")
@@ -117,7 +140,7 @@ TEST_CASE("SensorManager: unsubscribeAll stops notifications", "[sensor_mgr]")
 
     auto mgr = makeMgr();
     mgr->add(std::make_unique<MockSensor>("a", st));
-    mgr->subscribe([&c](const std::string&, const Reading&) { ++c.a; });
+    mgr->subscribe([&c](const std::string&, const Reading&, const Status&) { ++c.a; });
     mgr->start();
     sleepMs(120);
     mgr->unsubscribeAll();
@@ -212,7 +235,7 @@ TEST_CASE("SensorManager: callback may call unsubscribeAll() without deadlock",
 
     auto* mgr = new SensorManager("t_mgr", kPeriodMs, 4096, tskIDLE_PRIORITY + 1);
     mgr->add(std::make_unique<MockSensor>("a", st));
-    mgr->subscribe([c, mgr](const std::string&, const Reading&) {
+    mgr->subscribe([c, mgr](const std::string&, const Reading&, const Status&) {
         ++c->a;
         mgr->unsubscribeAll();
     });
@@ -233,10 +256,10 @@ TEST_CASE("SensorManager: callback may call subscribe()", "[sensor_mgr][reentran
 
     auto* mgr = new SensorManager("t_mgr", kPeriodMs, 4096, tskIDLE_PRIORITY + 1);
     mgr->add(std::make_unique<MockSensor>("a", st));
-    mgr->subscribe([c, mgr](const std::string&, const Reading&) {
+    mgr->subscribe([c, mgr](const std::string&, const Reading&, const Status&) {
         ++c->a;
         if (!c->flag.exchange(true)) {
-            mgr->subscribe([c](const std::string&, const Reading&) { ++c->b; });
+            mgr->subscribe([c](const std::string&, const Reading&, const Status&) { ++c->b; });
         }
     });
     mgr->start();
@@ -258,7 +281,7 @@ TEST_CASE("SensorManager: callback may call add(), new sensor gets init and read
 
     auto* mgr = new SensorManager("t_mgr", kPeriodMs, 4096, tskIDLE_PRIORITY + 1);
     mgr->add(std::make_unique<MockSensor>("a", st));
-    mgr->subscribe([c, mgr, late](const std::string&, const Reading&) {
+    mgr->subscribe([c, mgr, late](const std::string&, const Reading&, const Status&) {
         if (!c->flag.exchange(true)) {
             mgr->add(std::make_unique<MockSensor>("late", late));
         }
@@ -344,7 +367,7 @@ TEST_CASE("SensorManager: stop() from a callback stops the loop, restart works",
     auto mgr = makeMgr();
     auto* raw = mgr.get();
     mgr->add(std::make_unique<MockSensor>("a", st));
-    mgr->subscribe([c, raw](const std::string&, const Reading&) {
+    mgr->subscribe([c, raw](const std::string&, const Reading&, const Status&) {
         ++c->a;
         raw->stop();                               // self-stop
     });

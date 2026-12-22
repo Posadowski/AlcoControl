@@ -92,11 +92,13 @@ void SensorManager::loop() {
             if (!running_) break;                     // faster stop
             Reading r{};
             auto st = s->read(r);
-            if (st) {
-                for (auto& cb : subscribers) cb(s->id(), r);
-            } else {
+            for (auto& cb : subscribers) {
+                cb(s->id(), r, st);
+            }
+
+            if (!st) {
                 printf("[SensorManager] read failed for %s: %s\n",
-                       s->id().c_str(), st.message.c_str());
+                    s->id().c_str(), st.message.c_str());
             }
         }
         vTaskDelay(pdMS_TO_TICKS(periodMs_));

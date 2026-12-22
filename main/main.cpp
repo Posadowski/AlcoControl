@@ -154,11 +154,25 @@ extern "C" void app_main() {
     for (auto& dev : found) {
         mgr.add(std::make_unique<alco::ds18b20::DS18B20Sensor>(bus, dev, dev.rom));
     }
-    mgr.subscribe([](const std::string& id, const alco::core::Reading& r) {
-        // the first sensor that reports drives the heater
-        if (telemetry.update(id, r.value, r.ts.ms)) heater_manager.updateTemperature(r.value);
-        printf("[READ] %s = %.2f C @ %llu ms\n", id.c_str(), static_cast<double>(r.value),
-               static_cast<unsigned long long>(r.ts.ms));
+    mgr.subscribe([](
+        const std::string& id,
+        const alco::core::Reading& r,
+        const alco::core::Status& status
+    ) {
+        if (!status) {
+            printf("[READ] %s failed: %s\n", id.c_str(), status.message.c_str());
+            return;
+        }
+
+        // The first sensor that reports drives the heater.
+        if (telemetry.update(id, r.value, r.ts.ms)) {
+            heater_manager.updateTemperature(r.value);
+        }
+
+        printf("[READ] %s = %.2f C @ %llu ms\n",
+            id.c_str(),
+            static_cast<double>(r.value),
+            static_cast<unsigned long long>(r.ts.ms));
     });
     mgr.start();
 
