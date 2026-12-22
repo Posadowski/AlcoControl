@@ -2,10 +2,11 @@
 #include <memory>
 #include <string>
 #include <vector>
-
+#include <cmath>
 extern "C" void app_main();
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_timer.h"
 
 #include "DS18B20Sensor.hpp"
 #include "GpioOneWireTempBus.hpp"
@@ -18,6 +19,12 @@ extern "C" void app_main();
 #include "ota_core.hpp"
 #include "ota_manager.hpp"
 #include "web_ui.hpp"
+
+namespace {
+    uint64_t nowMs() {
+        return static_cast<uint64_t>(esp_timer_get_time()) / 1000ULL;
+    }
+}
 
 using namespace alco::web;
 
@@ -39,6 +46,7 @@ public:
     float target() const override { return h_.getTargetTemperature(); }
     bool setTarget(float celsius) override { return h_.setTargetTemperature(celsius); }
     std::string faultText() const override { return h_.faultText(); }
+    std::string faultCode() const override { return h_.faultCode(); }
 
 private:
     HeaterManager& h_;
@@ -159,14 +167,22 @@ extern "C" void app_main() {
         const alco::core::Reading& r,
         const alco::core::Status& status
     ) {
+        const bool valid = status && std::isfinite(r.value);
+
+        if (telemetry.update(id, r.value, r.ts.ms, valid)) {
+            if (valid) {
+                heater_manager.updateTemperature(r.value);
+            }
+        }
+
         if (!status) {
             printf("[READ] %s failed: %s\n", id.c_str(), status.message.c_str());
             return;
         }
 
-        // The first sensor that reports drives the heater.
-        if (telemetry.update(id, r.value, r.ts.ms)) {
-            heater_manager.updateTemperature(r.value);
+        if (!valid) {
+            printf("[READ] %s returned invalid temperature\n", id.c_str());
+            return;
         }
 
         printf("[READ] %s = %.2f C @ %llu ms\n",
@@ -179,7 +195,14 @@ extern "C" void app_main() {
     // --- HTTP: add all routes first, then start the server ---
     auto& http = HttpServer::instance();
     registerPageRoutes(http.router());
-    registerHeaterRoutes(http.router(), heaterControl, telemetry);
+    registerHeaterRoutes(
+        http.router(),
+        heaterControl,
+        telemetry,
+        []() {
+            return nowMs();
+        }
+    );
     registerNetworkRoutes(http.router());
     if (http.start() != ESP_OK) printf("HTTP server failed to start\n");
 

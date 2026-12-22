@@ -89,3 +89,15 @@ void HeaterManager::controlLoop() {
         }
     }
 }
+
+const char* HeaterManager::faultCode() {
+    switch (controller.fault()) {
+        case Fault::None:           return "none";
+        case Fault::InvalidReading: return "invalid_reading";
+        case Fault::TooLow:         return "too_low";
+        case Fault::Overtemp:       return "overtemperature";
+        case Fault::SensorTimeout:  return "sensor_timeout";
+    }
+
+    return "unknown";
+}

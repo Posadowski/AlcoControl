@@ -184,14 +184,20 @@ TEST_CASE("DS18B20: read() fills value and timestamp", "[ds18b20]")
     TEST_ASSERT_TRUE(r.ts.ms >= before && r.ts.ms <= after);
 }
 
-TEST_CASE("DS18B20: read() error leaves Reading untouched", "[ds18b20][error]")
+TEST_CASE("DS18B20: read() error updates timestamp but leaves value untouched",
+          "[ds18b20][error]")
 {
     Fixture f;
     f.bus->startResult = Status{StatusCode::Timeout, "no presence"};
+
     Reading r{};
     r.value = -1.0f;
+    r.ts.ms = 123456;
+
     ASSERT_CODE(StatusCode::Timeout, f.sensor.read(r));
+
     TEST_ASSERT_EQUAL_FLOAT(-1.0f, r.value);
+    TEST_ASSERT_NOT_EQUAL(uint64_t{123456}, r.ts.ms);
 }
 
 // ---------- characterization (documents current behavior) ----------

@@ -42,6 +42,7 @@ struct FakeHeater : IHeaterControl {
         return true;
     }
     std::string faultText() const override { return fault; }
+    std::string faultCode() const override { return fault; }
 };
 
 } // namespace
@@ -260,28 +261,68 @@ TEST_CASE("Router: Response helpers set type and escape messages", "[app_core][r
     TEST_ASSERT_EQUAL_STRING("{\"error\":\"bad \\\"input\\\"\"}", e.body.c_str());
 }
 
+
 // ======================= telemetry =======================
 
 TEST_CASE("Telemetry: the first sensor to report is the main one", "[app_core][telemetry]")
 {
     TelemetryStore t;
-    TEST_ASSERT_TRUE(t.update("A", 20.0f, 100));
-    TEST_ASSERT_FALSE(t.update("B", 30.0f, 110));
-    TEST_ASSERT_TRUE(t.update("A", 21.0f, 200));
+    TEST_ASSERT_TRUE(t.update("A", 20.0f, 100, true));
+    TEST_ASSERT_FALSE(t.update("B", 30.0f, 110, true));
+    TEST_ASSERT_TRUE(t.update("A", 21.0f, 200, true));
 
     SensorReading m{};
     TEST_ASSERT_TRUE(t.mainReading(m));
     TEST_ASSERT_EQUAL_STRING("A", m.id.c_str());
     TEST_ASSERT_EQUAL_FLOAT(21.0f, m.value);
+    TEST_ASSERT_EQUAL_FLOAT(21.0f, m.lastValidValue);
     TEST_ASSERT_TRUE(m.tsMs == 200);
+    TEST_ASSERT_TRUE(m.valid);
+}
+
+TEST_CASE("Telemetry: invalid reading preserves the last valid value", "[app_core][telemetry]")
+{
+    TelemetryStore t;
+
+    TEST_ASSERT_TRUE(t.update("A", 25.0f, 100, true));
+    TEST_ASSERT_TRUE(t.update("A", 0.0f, 200, false));
+
+    SensorReading m{};
+    TEST_ASSERT_TRUE(t.mainReading(m));
+
+    TEST_ASSERT_TRUE(std::isnan(m.value));
+    TEST_ASSERT_EQUAL_FLOAT(25.0f, m.lastValidValue);
+    TEST_ASSERT_TRUE(m.tsMs == 200);
+    TEST_ASSERT_FALSE(m.valid);
+}
+
+TEST_CASE("Telemetry: non-finite values are always invalid", "[app_core][telemetry]")
+{
+    TelemetryStore t;
+
+    TEST_ASSERT_TRUE(t.update("A", 25.0f, 100, true));
+    TEST_ASSERT_TRUE(t.update("A", NAN, 200, true));
+
+    SensorReading m{};
+    TEST_ASSERT_TRUE(t.mainReading(m));
+    TEST_ASSERT_TRUE(std::isnan(m.value));
+    TEST_ASSERT_EQUAL_FLOAT(25.0f, m.lastValidValue);
+    TEST_ASSERT_FALSE(m.valid);
+
+    TEST_ASSERT_TRUE(t.update("A", INFINITY, 300, true));
+
+    TEST_ASSERT_TRUE(t.mainReading(m));
+    TEST_ASSERT_TRUE(std::isnan(m.value));
+    TEST_ASSERT_EQUAL_FLOAT(25.0f, m.lastValidValue);
+    TEST_ASSERT_FALSE(m.valid);
 }
 
 TEST_CASE("Telemetry: updates in place, keeps insertion order, snapshot is a copy", "[app_core][telemetry]")
 {
     TelemetryStore t;
-    t.update("A", 1.0f, 1);
-    t.update("B", 2.0f, 2);
-    t.update("A", 3.0f, 3);
+    t.update("A", 1.0f, 1, true);
+    t.update("B", 2.0f, 2, true);
+    t.update("A", 3.0f, 3, true);
 
     auto snap = t.snapshot();
     TEST_ASSERT_EQUAL_INT(2, (int)snap.size());
@@ -289,8 +330,8 @@ TEST_CASE("Telemetry: updates in place, keeps insertion order, snapshot is a cop
     TEST_ASSERT_EQUAL_FLOAT(3.0f, snap[0].value);
     TEST_ASSERT_EQUAL_STRING("B", snap[1].id.c_str());
 
-    t.update("B", 9.0f, 9);
-    TEST_ASSERT_EQUAL_FLOAT(2.0f, snap[1].value);                  // the copy did not change
+    t.update("B", 9.0f, 9, true);
+    TEST_ASSERT_EQUAL_FLOAT(2.0f, snap[1].value);
 }
 
 TEST_CASE("Telemetry: no readings means no main reading", "[app_core][telemetry]")
@@ -301,12 +342,16 @@ TEST_CASE("Telemetry: no readings means no main reading", "[app_core][telemetry]
     TEST_ASSERT_EQUAL_INT(0, (int)t.snapshot().size());
 }
 
+
 // ======================= JSON builders and heater routes =======================
 
 TEST_CASE("Api: sensorsJson", "[app_core][api]")
 {
     TEST_ASSERT_EQUAL_STRING("{\"sensors\":[]}", sensorsJson({}).c_str());
-    std::vector<SensorReading> v = {{"28-AB", 20.5f, 1000}, {"we\"ird", NAN, 2000}};
+    std::vector<SensorReading> v = {
+    {"28-AB", 20.5f, 20.5f, 1000, true},
+    {"we\"ird", NAN, NAN, 2000, false}
+    };
     TEST_ASSERT_EQUAL_STRING(
         "{\"sensors\":[{\"id\":\"28-AB\",\"value\":20.50,\"ts\":1000},"
         "{\"id\":\"we\\\"ird\",\"value\":null,\"ts\":2000}]}",
@@ -320,11 +365,169 @@ TEST_CASE("Api: heater status JSON", "[app_core][api]")
     h.pw = 30.0f;
     h.tgt = 80.0f;
     TelemetryStore t;
-    t.update("A", 79.9375f, 5);
+    t.update("A", 79.9375f, 5, true);
     TEST_ASSERT_EQUAL_STRING(
         "{\"running\":true,\"temperature\":79.94,\"target\":80.00,\"power\":30.00,\"fault\":\"none\"}",
         heaterStatusJson(h, t).c_str());
 }
+
+TEST_CASE("Api: status reports a fresh primary sensor", "[app_core][api]")
+{
+    FakeHeater h;
+    h.isRunning = true;
+    h.pw = 35.0f;
+    h.tgt = 80.0f;
+
+    TelemetryStore t;
+    t.update("A", 25.5f, 1000, true);
+
+    const std::string json = statusJson(h, t, 6000);
+
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"api_version\":1,"
+        "\"temperature\":25.50,"
+        "\"target_temperature\":80.00,"
+        "\"heater_enabled\":true,"
+        "\"sensor_ok\":true,"
+        "\"heater_power\":35.00,"
+        "\"heater_fault\":\"none\","
+        "\"primary_sensor_id\":\"A\","
+        "\"sensors\":[{\"id\":\"A\",\"value\":25.50,\"age_ms\":5000}]}",
+        json.c_str());
+}
+
+TEST_CASE("Api: status preserves the last valid temperature after an invalid reading",
+          "[app_core][api]")
+{
+    FakeHeater h;
+    TelemetryStore t;
+
+    t.update("A", 25.5f, 1000, true);
+    t.update("A", NAN, 2000, false);
+
+    const std::string json = statusJson(h, t, 3000);
+
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"api_version\":1,"
+        "\"temperature\":25.50,"
+        "\"target_temperature\":80.00,"
+        "\"heater_enabled\":false,"
+        "\"sensor_ok\":false,"
+        "\"heater_power\":0.00,"
+        "\"heater_fault\":\"none\","
+        "\"primary_sensor_id\":\"A\","
+        "\"sensors\":[{\"id\":\"A\",\"value\":null,\"age_ms\":1000}]}",
+        json.c_str());
+}
+
+TEST_CASE("Api: status marks a stale primary sensor as not healthy",
+          "[app_core][api]")
+{
+    FakeHeater h;
+    TelemetryStore t;
+
+    t.update("A", 25.5f, 1000, true);
+
+    const std::string json = statusJson(h, t, 6001);
+
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"api_version\":1,"
+        "\"temperature\":25.50,"
+        "\"target_temperature\":80.00,"
+        "\"heater_enabled\":false,"
+        "\"sensor_ok\":false,"
+        "\"heater_power\":0.00,"
+        "\"heater_fault\":\"none\","
+        "\"primary_sensor_id\":\"A\","
+        "\"sensors\":[{\"id\":\"A\",\"value\":25.50,\"age_ms\":5001}]}",
+        json.c_str());
+}
+
+TEST_CASE("Api: status without sensors reports null primary sensor",
+          "[app_core][api]")
+{
+    FakeHeater h;
+    TelemetryStore t;
+
+    const std::string json = statusJson(h, t, 1000);
+
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"api_version\":1,"
+        "\"temperature\":null,"
+        "\"target_temperature\":80.00,"
+        "\"heater_enabled\":false,"
+        "\"sensor_ok\":false,"
+        "\"heater_power\":0.00,"
+        "\"heater_fault\":\"none\","
+        "\"primary_sensor_id\":null,"
+        "\"sensors\":[]}",
+        json.c_str());
+}
+
+TEST_CASE("Api: status preserves primary sensor and sensor order",
+          "[app_core][api]")
+{
+    FakeHeater h;
+    TelemetryStore t;
+
+    t.update("A", 25.5f, 1000, true);
+    t.update("B", 30.0f, 1100, true);
+    t.update("C", 35.0f, 1200, true);
+    t.update("B", 31.0f, 1300, true);
+
+    const std::string json = statusJson(h, t, 2000);
+
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"api_version\":1,"
+        "\"temperature\":25.50,"
+        "\"target_temperature\":80.00,"
+        "\"heater_enabled\":false,"
+        "\"sensor_ok\":true,"
+        "\"heater_power\":0.00,"
+        "\"heater_fault\":\"none\","
+        "\"primary_sensor_id\":\"A\","
+        "\"sensors\":["
+            "{\"id\":\"A\",\"value\":25.50,\"age_ms\":1000},"
+            "{\"id\":\"B\",\"value\":31.00,\"age_ms\":700},"
+            "{\"id\":\"C\",\"value\":35.00,\"age_ms\":800}"
+        "]}",
+        json.c_str());
+}
+
+TEST_CASE("Api: status returns the machine-readable heater fault code",
+          "[app_core][api]")
+{
+    FakeHeater h;
+    TelemetryStore t;
+
+    h.fault = "overtemperature";
+
+    std::string json = statusJson(h, t, 1000);
+
+    TEST_ASSERT_TRUE(
+        json.find("\"heater_fault\":\"overtemperature\"") != std::string::npos);
+
+    h.fault = "sensor_timeout";
+
+    json = statusJson(h, t, 1000);
+
+    TEST_ASSERT_TRUE(
+        json.find("\"heater_fault\":\"sensor_timeout\"") != std::string::npos);
+}
+
+TEST_CASE("Api: heater status preserves the last valid temperature after an invalid reading", "[app_core][api]")
+{
+    FakeHeater h;
+    TelemetryStore t;
+
+    t.update("A", 75.0f, 100, true);
+    t.update("A", NAN, 200, false);
+
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"running\":false,\"temperature\":75.00,\"target\":80.00,\"power\":0.00,\"fault\":\"none\"}",
+        heaterStatusJson(h, t).c_str());
+}
+
 
 TEST_CASE("Api: heater status without a reading reports null and escapes the fault text", "[app_core][api]")
 {
@@ -341,9 +544,11 @@ TEST_CASE("Api: routes serve status and sensors", "[app_core][api]")
 {
     FakeHeater h;
     TelemetryStore t;
-    t.update("A", 25.0f, 1);
+    t.update("A", 25.0f, 1, true);
     Router r;
-    registerHeaterRoutes(r, h, t);
+    registerHeaterRoutes(r, h, t, []() {
+    return uint64_t{0};
+});
 
     Response s = r.dispatch(makeRequest(Method::Get, "/api/heater/status"));
     TEST_ASSERT_EQUAL_INT(200, s.status);
@@ -357,7 +562,9 @@ TEST_CASE("Api: start and stop need POST", "[app_core][api]")
     FakeHeater h;
     TelemetryStore t;
     Router r;
-    registerHeaterRoutes(r, h, t);
+    registerHeaterRoutes(r, h, t, []() {
+    return uint64_t{0};
+});
 
     TEST_ASSERT_EQUAL_INT(405, r.dispatch(makeRequest(Method::Get, "/api/heater/start")).status);
     TEST_ASSERT_EQUAL_INT(405, r.dispatch(makeRequest(Method::Get, "/api/heater/stop")).status);
@@ -379,7 +586,9 @@ TEST_CASE("Api: setting the target", "[app_core][api]")
     FakeHeater h;
     TelemetryStore t;
     Router r;
-    registerHeaterRoutes(r, h, t);
+    registerHeaterRoutes(r, h, t, []() {
+    return uint64_t{0};
+});
 
     Response ok = r.dispatch(makeRequest(Method::Post, "/api/heater/target", "value=72.5"));
     TEST_ASSERT_EQUAL_INT(200, ok.status);
@@ -396,7 +605,9 @@ TEST_CASE("Api: invalid targets are rejected before reaching the heater", "[app_
     FakeHeater h;
     TelemetryStore t;
     Router r;
-    registerHeaterRoutes(r, h, t);
+    registerHeaterRoutes(r, h, t, []() {
+    return uint64_t{0};
+});
 
     TEST_ASSERT_EQUAL_INT(400, r.dispatch(makeRequest(Method::Post, "/api/heater/target", "")).status);
     TEST_ASSERT_EQUAL_INT(400, r.dispatch(makeRequest(Method::Post, "/api/heater/target", "value=abc")).status);
@@ -467,7 +678,9 @@ TEST_CASE("Ui: the pages only call endpoints that exist", "[app_core][ui][contra
     FakeHeater h;
     TelemetryStore t;
     Router r;
-    registerHeaterRoutes(r, h, t);
+    registerHeaterRoutes(r, h, t, []() {
+    return uint64_t{0};
+});
 
     // routes registered in main.cpp (registerNetworkRoutes); keep this list in sync with it
     const std::set<std::string> network = {"/api/wifi/scan", "/api/wifi/connect", "/api/ota/server",

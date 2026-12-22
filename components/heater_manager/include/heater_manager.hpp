@@ -23,6 +23,7 @@ public:
     void setPIDTunings(float kp, float ki, float kd);
     void getPIDTunings(float* kp, float* ki, float* kd);
     const char* faultText();
+    const char* faultCode();
 
 private:
     static void controlTask(void* arg);

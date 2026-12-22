@@ -19,10 +19,10 @@ Status DS18B20Sensor::init() {
 
 Status DS18B20Sensor::read(Reading& out) {
     float t{};
+    out.ts.ms = nowMs();
     auto st = readCelsius(t);
     if (!st) return st;
     out.value = t;
-    out.ts.ms = nowMs();
     return Status::ok();
 }
 
