@@ -56,10 +56,19 @@ void HeaterController::getTunings(float& kp, float& ki, float& kd) const {
 }
 
 void HeaterController::onTemperature(float c, uint64_t nowMs) {
-    temperature_ = c;                // always kept for display
+    if (std::isfinite(c) &&
+        c >= cfg_.minValidC &&
+        c <= cfg_.maxValidC) {
+        temperature_ = c;
+    }
+
     if (!running_) return;
+
     safety_.onTemperature(c, nowMs);
-    if (safety_.fault() != Fault::None) trip();      // do not wait for the next step()
+
+    if (safety_.fault() != Fault::None) {
+        trip();
+    }
 }
 
 void HeaterController::step(uint64_t nowMs, float dtSec) {

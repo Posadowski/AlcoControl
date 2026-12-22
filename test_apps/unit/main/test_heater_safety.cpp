@@ -69,26 +69,44 @@ TEST_CASE("Safety: exactly at the timeout is still allowed", "[heater_safety]")
     ASSERT_FAULT(Fault::None, hs);
 }
 
-TEST_CASE("Safety: NaN latches InvalidReading and a good reading does not clear it",
+TEST_CASE("Safety: one or two consecutive NaN readings do not latch a fault",
           "[heater_safety][error]")
 {
     HeaterSafety hs(cfg());
     hs.arm(0);
+
     hs.onTemperature(40.0f, 100);
     hs.onTemperature(NAN, 200);
-    ASSERT_FAULT(Fault::InvalidReading, hs);
-    TEST_ASSERT_FALSE(hs.check(250));
-    hs.onTemperature(40.0f, 300);
-    TEST_ASSERT_FALSE(hs.check(350));
-    ASSERT_FAULT(Fault::InvalidReading, hs);
+
+    ASSERT_FAULT(Fault::None, hs);
+    TEST_ASSERT_TRUE(hs.check(250));
+    TEST_ASSERT_EQUAL_FLOAT(40.0f, hs.lastTemperature());
+
+    hs.onTemperature(NAN, 300);
+
+    ASSERT_FAULT(Fault::None, hs);
+    TEST_ASSERT_TRUE(hs.check(350));
+    TEST_ASSERT_EQUAL_FLOAT(40.0f, hs.lastTemperature());
 }
 
-TEST_CASE("Safety: infinity is an invalid reading", "[heater_safety][error]")
+TEST_CASE("Safety: three consecutive infinity readings latch InvalidReading",
+          "[heater_safety][error]")
 {
     HeaterSafety hs(cfg());
     hs.arm(0);
-    hs.onTemperature(INFINITY, 100);
+
+    hs.onTemperature(40.0f, 100);
+    hs.onTemperature(INFINITY, 200);
+    ASSERT_FAULT(Fault::None, hs);
+
+    hs.onTemperature(-INFINITY, 300);
+    ASSERT_FAULT(Fault::None, hs);
+
+    hs.onTemperature(INFINITY, 400);
     ASSERT_FAULT(Fault::InvalidReading, hs);
+
+    TEST_ASSERT_FALSE(hs.check(450));
+    TEST_ASSERT_EQUAL_FLOAT(40.0f, hs.lastTemperature());
 }
 
 TEST_CASE("Safety: above max latches Overtemp, equal to max is fine", "[heater_safety]")
@@ -144,4 +162,54 @@ TEST_CASE("Safety: disarm keeps the fault but ignores new readings", "[heater_sa
     hs.onTemperature(40.0f, 200);
     TEST_ASSERT_FALSE(hs.check(250));
     ASSERT_FAULT(Fault::Overtemp, hs);
+}
+
+TEST_CASE("Safety: valid reading resets the consecutive invalid reading counter",
+          "[heater_safety][error]")
+{
+    HeaterSafety hs(cfg());
+    hs.arm(0);
+
+    hs.onTemperature(40.0f, 100);
+    hs.onTemperature(NAN, 200);
+    hs.onTemperature(NAN, 300);
+
+    ASSERT_FAULT(Fault::None, hs);
+
+    hs.onTemperature(45.0f, 400);
+    TEST_ASSERT_EQUAL_FLOAT(45.0f, hs.lastTemperature());
+
+    hs.onTemperature(NAN, 500);
+    hs.onTemperature(NAN, 600);
+
+    ASSERT_FAULT(Fault::None, hs);
+
+    hs.onTemperature(NAN, 700);
+
+    ASSERT_FAULT(Fault::InvalidReading, hs);
+}
+
+TEST_CASE("Safety: re-arming resets the consecutive invalid reading counter",
+          "[heater_safety][error]")
+{
+    HeaterSafety hs(cfg());
+    hs.arm(0);
+
+    hs.onTemperature(40.0f, 100);
+    hs.onTemperature(NAN, 200);
+    hs.onTemperature(NAN, 300);
+
+    ASSERT_FAULT(Fault::None, hs);
+
+    hs.disarm();
+    hs.arm(400);
+
+    hs.onTemperature(NAN, 500);
+    hs.onTemperature(NAN, 600);
+
+    ASSERT_FAULT(Fault::None, hs);
+
+    hs.onTemperature(NAN, 700);
+
+    ASSERT_FAULT(Fault::InvalidReading, hs);
 }

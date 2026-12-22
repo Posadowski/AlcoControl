@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include <cmath>
+#include <limits>
 extern "C" void app_main();
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -170,9 +171,9 @@ extern "C" void app_main() {
         const bool valid = status && std::isfinite(r.value);
 
         if (telemetry.update(id, r.value, r.ts.ms, valid)) {
-            if (valid) {
-                heater_manager.updateTemperature(r.value);
-            }
+            heater_manager.updateTemperature(
+                valid ? r.value : std::numeric_limits<float>::quiet_NaN()
+            );
         }
 
         if (!status) {

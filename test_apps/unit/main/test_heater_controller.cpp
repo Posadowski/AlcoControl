@@ -97,14 +97,24 @@ TEST_CASE("Heater: overtemperature reading cuts power immediately", "[heater][sa
     TEST_ASSERT_TRUE(r.triac.offs >= 1);
 }
 
-TEST_CASE("Heater: NaN reading cuts power immediately", "[heater][safety]")
+TEST_CASE("Heater: three consecutive NaN readings cut power",
+          "[heater][safety]")
 {
     Rig r;
     r.c.setTarget(80.0f);
     r.c.start(0);
     r.c.onTemperature(70.0f, 100);
     r.c.step(1000, 1.0f);
+
     r.c.onTemperature(NAN, 1100);
+    TEST_ASSERT_TRUE(r.c.running());
+    ASSERT_FAULT(Fault::None, r);
+
+    r.c.onTemperature(NAN, 1200);
+    TEST_ASSERT_TRUE(r.c.running());
+    ASSERT_FAULT(Fault::None, r);
+
+    r.c.onTemperature(NAN, 1300);
     TEST_ASSERT_FALSE(r.c.running());
     ASSERT_FAULT(Fault::InvalidReading, r);
     TEST_ASSERT_EQUAL_INT(0, r.halfCycles(100));

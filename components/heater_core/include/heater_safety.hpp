@@ -36,6 +36,8 @@ public:
     float lastTemperature() const;
 
 private:
+    static constexpr uint8_t maxInvalidReadings_ = 3;
+
     SafetyConfig cfg_;
     mutable std::mutex m_;
     bool     armed_{false};
@@ -43,6 +45,7 @@ private:
     Fault    fault_{Fault::None};
     float    lastC_{0.f};
     uint64_t lastMs_{0};
+    uint8_t  invalidReadingCount_{0};
 };
 
 } // namespace alco::heater

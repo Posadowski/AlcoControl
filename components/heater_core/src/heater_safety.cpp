@@ -18,6 +18,7 @@ void HeaterSafety::arm(uint64_t nowMs) {
     std::lock_guard<std::mutex> lk(m_);
     armed_ = true;
     hasReading_ = false;
+    invalidReadingCount_ = 0;
     lastMs_ = nowMs;              // the timeout counts from arming
 }
 
@@ -31,10 +32,27 @@ void HeaterSafety::onTemperature(float c, uint64_t nowMs) {
     std::lock_guard<std::mutex> lk(m_);
     if (!armed_ || fault_ != Fault::None) return;
 
-    if (!std::isfinite(c))          { fault_ = Fault::InvalidReading; return; }
-    if (c > cfg_.maxValidC)         { fault_ = Fault::Overtemp;       return; }
-    if (c < cfg_.minValidC)         { fault_ = Fault::TooLow;         return; }
+    if (!std::isfinite(c)) {
+        ++invalidReadingCount_;
 
+        if (invalidReadingCount_ >= maxInvalidReadings_) {
+            fault_ = Fault::InvalidReading;
+        }
+
+        return;
+    }
+
+    if (c > cfg_.maxValidC) {
+        fault_ = Fault::Overtemp;
+        return;
+    }
+
+    if (c < cfg_.minValidC) {
+        fault_ = Fault::TooLow;
+        return;
+    }
+
+    invalidReadingCount_ = 0;
     lastC_ = c;
     lastMs_ = nowMs;
     hasReading_ = true;
@@ -56,6 +74,7 @@ void HeaterSafety::clear() {
     fault_ = Fault::None;
     armed_ = false;
     hasReading_ = false;
+    invalidReadingCount_ = 0;
 }
 
 Fault HeaterSafety::fault() const {
