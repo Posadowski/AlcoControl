@@ -16,7 +16,7 @@ const char* toString(Fault f);
 
 struct SafetyConfig {
     float    minValidC = -20.0f;   // below this the reading is treated as a sensor fault
-    float    maxValidC = 120.0f;   // above this: overtemperature cut-off
+    float    maxValidC = 105.0f;   // above this: overtemperature cut-off
     uint32_t timeoutMs = 5000;     // max age of the last valid reading
 };
 

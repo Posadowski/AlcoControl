@@ -6,14 +6,13 @@ using namespace alco::heater;
 const char* alco::heater::toString(Fault f) {
     switch (f) {
         case Fault::None:           return "none";
-        case Fault::InvalidReading: return "invalid reading";
-        case Fault::TooLow:         return "temperature too low";
+        case Fault::InvalidReading: return "invalid_reading";
+        case Fault::TooLow:         return "too_low";
         case Fault::Overtemp:       return "overtemperature";
-        case Fault::SensorTimeout:  return "sensor timeout";
+        case Fault::SensorTimeout:  return "sensor_timeout";
     }
-    return "?";
+    return "unknown";
 }
-
 void HeaterSafety::arm(uint64_t nowMs) {
     std::lock_guard<std::mutex> lk(m_);
     armed_ = true;

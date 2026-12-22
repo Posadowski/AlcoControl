@@ -162,14 +162,14 @@ A sensor's `value` describes its latest report. The top-level `temperature` fiel
 The response must be constructed using:
 
 - One telemetry snapshot.
-- One heater status snapshot.
+- The current heater state obtained from the existing heater controller getters.
 - One common device uptime reference for calculating sensor ages.
 
 The HTTP handler must not trigger additional physical sensor readings.
 
 All sensor ages in one response must be calculated relative to the same snapshot moment.
 
-The API reports the state available when the snapshot is taken. It does not guarantee that the state remains unchanged after the response is sent.
+The API reports the state available when the response is constructed. It does not guarantee that the state remains unchanged after the response is sent.
 
 ### 2.6 Empty telemetry
 
@@ -359,7 +359,7 @@ Fields:
 | `temperature` | number or `null` | Latest stored primary sensor temperature in °C. |
 | `target` | number | Target temperature in °C. |
 | `power` | number | Effective heater output in percent (0–100). |
-| `fault` | string | Current fault string from the existing firmware implementation. |
+| `fault` | string | Current heater safety fault code, using the same machine-readable values as `heater_fault` in API v1. |
 
 Notes:
 
@@ -641,7 +641,7 @@ The API version describes the contract, not the firmware release number.
 The following requirements must be implemented and verified in firmware before declaring full API v1 compliance:
 
 1. Register `GET /api/status`.
-2. Construct a consistent status response using one telemetry snapshot and one heater status snapshot.
+2. Construct a consistent status response using one telemetry snapshot, the current heater state obtained from the existing heater controller getters, and one common device uptime reference.
 3. Report sensor ages using device uptime in milliseconds.
 4. Retain the last valid primary temperature when an invalid report arrives.
 5. Report invalid latest sensor values as JSON `null`.

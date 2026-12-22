@@ -148,8 +148,10 @@ TEST_CASE("Safety: clear() resets the fault and disarms; re-arming works", "[hea
 TEST_CASE("Safety: toString covers every fault", "[heater_safety]")
 {
     TEST_ASSERT_EQUAL_STRING("none", toString(Fault::None));
-    TEST_ASSERT_EQUAL_STRING("sensor timeout", toString(Fault::SensorTimeout));
+    TEST_ASSERT_EQUAL_STRING("invalid_reading", toString(Fault::InvalidReading));
+    TEST_ASSERT_EQUAL_STRING("too_low", toString(Fault::TooLow));
     TEST_ASSERT_EQUAL_STRING("overtemperature", toString(Fault::Overtemp));
+    TEST_ASSERT_EQUAL_STRING("sensor_timeout", toString(Fault::SensorTimeout));
 }
 
 TEST_CASE("Safety: disarm keeps the fault but ignores new readings", "[heater_safety]")

@@ -6,6 +6,7 @@
 #include "router.hpp"
 #include "web_ui.hpp"
 #include <set>
+#include <cstring>
 
 using namespace alco::web;
 
@@ -280,6 +281,22 @@ TEST_CASE("Telemetry: the first sensor to report is the main one", "[app_core][t
     TEST_ASSERT_TRUE(m.valid);
 }
 
+TEST_CASE("Telemetry: the first invalid report still selects the main sensor",
+          "[app_core][telemetry]")
+{
+    TelemetryStore t;
+
+    TEST_ASSERT_TRUE(t.update("A", NAN, 100, false));
+    TEST_ASSERT_FALSE(t.update("B", 30.0f, 110, true));
+
+    SensorReading main{};
+    TEST_ASSERT_TRUE(t.mainReading(main));
+
+    TEST_ASSERT_EQUAL_STRING("A", main.id.c_str());
+    TEST_ASSERT_FALSE(main.valid);
+    TEST_ASSERT_TRUE(std::isnan(main.value));
+}
+
 TEST_CASE("Telemetry: invalid reading preserves the last valid value", "[app_core][telemetry]")
 {
     TelemetryStore t;
@@ -500,15 +517,31 @@ TEST_CASE("Api: status returns the machine-readable heater fault code",
     FakeHeater h;
     TelemetryStore t;
 
-    h.fault = "overtemperature";
-
+    h.fault = "none";
     std::string json = statusJson(h, t, 1000);
+
+    TEST_ASSERT_TRUE(
+        json.find("\"heater_fault\":\"none\"") != std::string::npos);
+
+    h.fault = "invalid_reading";
+    json = statusJson(h, t, 1000);
+
+    TEST_ASSERT_TRUE(
+        json.find("\"heater_fault\":\"invalid_reading\"") != std::string::npos);
+
+    h.fault = "too_low";
+    json = statusJson(h, t, 1000);
+
+    TEST_ASSERT_TRUE(
+        json.find("\"heater_fault\":\"too_low\"") != std::string::npos);
+
+    h.fault = "overtemperature";
+    json = statusJson(h, t, 1000);
 
     TEST_ASSERT_TRUE(
         json.find("\"heater_fault\":\"overtemperature\"") != std::string::npos);
 
     h.fault = "sensor_timeout";
-
     json = statusJson(h, t, 1000);
 
     TEST_ASSERT_TRUE(
@@ -540,22 +573,44 @@ TEST_CASE("Api: heater status without a reading reports null and escapes the fau
         heaterStatusJson(h, t).c_str());
 }
 
+
 TEST_CASE("Api: routes serve status and sensors", "[app_core][api]")
 {
     FakeHeater h;
     TelemetryStore t;
+
     t.update("A", 25.0f, 1, true);
+
     Router r;
     registerHeaterRoutes(r, h, t, []() {
-    return uint64_t{0};
-});
+        return uint64_t{1000};
+    });
 
+    // Consolidated API v1 status endpoint.
+    Response status = r.dispatch(makeRequest(Method::Get, "/api/status"));
+
+    TEST_ASSERT_EQUAL_INT(200, status.status);
+    TEST_ASSERT_EQUAL_STRING("application/json", status.contentType.c_str());
+    TEST_ASSERT_NOT_NULL(strstr(status.body.c_str(), "\"api_version\":1"));
+    TEST_ASSERT_NOT_NULL(strstr(status.body.c_str(), "\"temperature\":25.00"));
+    TEST_ASSERT_NOT_NULL(strstr(status.body.c_str(), "\"primary_sensor_id\":\"A\""));
+    TEST_ASSERT_NOT_NULL(strstr(status.body.c_str(), "\"sensor_ok\":true"));
+
+    // Legacy heater status endpoint.
     Response s = r.dispatch(makeRequest(Method::Get, "/api/heater/status"));
+
     TEST_ASSERT_EQUAL_INT(200, s.status);
     TEST_ASSERT_EQUAL_STRING("application/json", s.contentType.c_str());
+
+    // Legacy sensors endpoint.
     Response q = r.dispatch(makeRequest(Method::Get, "/api/sensors"));
-    TEST_ASSERT_EQUAL_STRING("{\"sensors\":[{\"id\":\"A\",\"value\":25.00,\"ts\":1}]}", q.body.c_str());
+
+    TEST_ASSERT_EQUAL_INT(200, q.status);
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"sensors\":[{\"id\":\"A\",\"value\":25.00,\"ts\":1}]}",
+        q.body.c_str());
 }
+
 
 TEST_CASE("Api: start and stop need POST", "[app_core][api]")
 {
