@@ -15,24 +15,40 @@ HeaterController::HeaterController(ITriac& triac, float kp, float ki, float kd,
   watchdog_(watchdogHalfCycles) {}
 
 void HeaterController::start(uint64_t nowMs) {
+    std::lock_guard<std::mutex> stateLock(stateMtx_);
+
+    running_ = false;
+    triac_.off();
+
     {
-        std::lock_guard<std::mutex> lk(pidMtx_);
+        std::lock_guard<std::mutex> pidLock(pidMtx_);
         pid_.reset();
         pid_.setTarget(target_);
     }
+
     scheduler_.reset();
     applyPower(0.0f);
+
     safety_.clear();
     safety_.arm(nowMs);
+
+    portENTER_CRITICAL(&watchdogMux_);
     sinceStep_ = 0;
-    running_ = true;                 // last: the ISR path starts acting only now
+    watchdogTripped_ = false;
+    portEXIT_CRITICAL(&watchdogMux_);
+
+    triac_.arm();
+    running_ = true;
 }
 
 void HeaterController::stop() {
+    std::lock_guard<std::mutex> stateLock(stateMtx_);
+
     running_ = false;
-    applyPower(0.0f);
     triac_.off();
-    safety_.disarm();                // a latched fault stays visible
+
+    applyPower(0.0f);
+    safety_.disarm();
 }
 
 bool HeaterController::setTarget(float c) {
@@ -72,13 +88,20 @@ void HeaterController::onTemperature(float c, uint64_t nowMs) {
 }
 
 void HeaterController::step(uint64_t nowMs, float dtSec) {
+    portENTER_CRITICAL(&watchdogMux_);
+    watchdogTripped_ = false;
     sinceStep_ = 0;
-    if (!running_) { applyPower(0.0f); return; }
+    portEXIT_CRITICAL(&watchdogMux_);
+
+    if (!running_) {
+        applyPower(0.0f);
+        return;
+    }
 
     if (!safety_.check(nowMs)) {
         applyPower(0.0f);
         if (safety_.fault() != Fault::None) trip();
-        return;                      // otherwise: waiting for the first reading
+        return;
     }
 
     float out;
@@ -86,19 +109,37 @@ void HeaterController::step(uint64_t nowMs, float dtSec) {
         std::lock_guard<std::mutex> lk(pidMtx_);
         out = pid_.compute(safety_.lastTemperature(), dtSec);
     }
+
     applyPower(out);
 }
 
 // ISR context: atomics only.
 void HeaterController::onHalfCycle() {
+    triac_.beginHalfCycle();
+
     if (!running_.load(std::memory_order_relaxed)) return;
 
-    // Control watchdog: step() is not being called, so the power value is stale.
-    const uint32_t n = sinceStep_.load(std::memory_order_relaxed);
-    if (n >= watchdog_) return;
-    sinceStep_.store(n + 1, std::memory_order_relaxed);
+    bool watchdogExpired = false;
 
-    if (scheduler_.nextHalfCycle()) triac_.fire();
+    portENTER_CRITICAL_ISR(&watchdogMux_);
+
+    if (sinceStep_ >= watchdog_) {
+        watchdogTripped_ = true;
+        watchdogExpired = true;
+    } else {
+        ++sinceStep_;
+    }
+
+    portEXIT_CRITICAL_ISR(&watchdogMux_);
+
+    if (watchdogExpired) {
+        triac_.offFromISR();
+        return;
+    }
+
+    if (scheduler_.nextHalfCycle()) {
+        triac_.fire();
+    }
 }
 
 void HeaterController::applyPower(float percent) {

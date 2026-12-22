@@ -13,22 +13,47 @@ void IRAM_ATTR ZeroCrossDetector::isr(void* arg) {
     if (self->cb_) self->cb_(self->cbArg_);
 }
 
-void ZeroCrossDetector::init(Callback cb, void* arg) {
-    cb_ = cb;
-    cbArg_ = arg;
-
+esp_err_t ZeroCrossDetector::init(Callback cb, void* arg) {
     gpio_config_t io = {};
-    io.intr_type = GPIO_INTR_NEGEDGE;        // or POSEDGE, depends on the detector circuit
+    io.intr_type = GPIO_INTR_NEGEDGE;
     io.mode = GPIO_MODE_INPUT;
     io.pin_bit_mask = (1ULL << ZERO_CROSS_PIN);
     io.pull_down_en = GPIO_PULLDOWN_DISABLE;
     io.pull_up_en = GPIO_PULLUP_ENABLE;
-    gpio_config(&io);
 
-    const esp_err_t err = gpio_install_isr_service(0);
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {   // INVALID_STATE: already installed
-        ESP_LOGE(TAG, "gpio_install_isr_service failed: %d", (int)err);
-        return;
+    esp_err_t err = gpio_config(&io);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "GPIO configuration failed: %s",
+                 esp_err_to_name(err));
+        return err;
     }
-    gpio_isr_handler_add(ZERO_CROSS_PIN, &ZeroCrossDetector::isr, this);
+
+    err = gpio_install_isr_service(0);
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+        ESP_LOGE(TAG, "ISR service installation failed: %s",
+                 esp_err_to_name(err));
+        return err;
+    }
+
+    cb_ = cb;
+    cbArg_ = arg;
+
+    err = gpio_isr_handler_add(
+        ZERO_CROSS_PIN,
+        &ZeroCrossDetector::isr,
+        this
+    );
+
+    if (err != ESP_OK) {
+        cb_ = nullptr;
+        cbArg_ = nullptr;
+        ESP_LOGE(TAG, "ISR handler registration failed: %s",
+                 esp_err_to_name(err));
+        return err;
+    }
+
+    ESP_LOGI(TAG, "Zero-cross detector initialized on GPIO %d",
+             static_cast<int>(ZERO_CROSS_PIN));
+
+    return ESP_OK;
 }

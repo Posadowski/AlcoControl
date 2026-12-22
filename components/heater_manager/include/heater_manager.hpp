@@ -11,7 +11,7 @@
 class HeaterManager {
 public:
     HeaterManager();
-    void init();                                  // call once
+    esp_err_t init();                                  // call once
     bool setTargetTemperature(float target);      // false if the controller rejected it
     float getTargetTemperature();
     void updateTemperature(float current_temp);   // from the sensor task

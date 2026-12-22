@@ -25,14 +25,47 @@ static uint64_t nowMs() { return esp_timer_get_time() / 1000ULL; }
 HeaterManager::HeaterManager()
 : controller(triac, PID_KP, PID_KI, PID_KD, makeSafety()) {}
 
-void HeaterManager::init() {
-    if (task_) return;
-    triac.init();
+esp_err_t HeaterManager::init() {
+    if (task_) return ESP_OK;
+
+    esp_err_t err = triac.init();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "TRIAC initialization failed: %s",
+                 esp_err_to_name(err));
+        return err;
+    }
+
     controller.setTarget(PRODUCTION_TEMPERATURE_C);
-    zero_cross.init(&HeaterManager::onZeroCross, this);
-    xTaskCreatePinnedToCore(&HeaterManager::controlTask, "heater_control", 4096, this,
-                            5, &task_, 1);
-    ESP_LOGI(TAG, "Heater manager initialized. Target: %.1f C", PRODUCTION_TEMPERATURE_C);
+
+    err = zero_cross.init(&HeaterManager::onZeroCross, this);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Zero-cross initialization failed: %s",
+                 esp_err_to_name(err));
+        triac.off();
+        return err;
+    }
+
+    const BaseType_t result = xTaskCreatePinnedToCore(
+        &HeaterManager::controlTask,
+        "heater_control",
+        4096,
+        this,
+        5,
+        &task_,
+        1
+    );
+
+    if (result != pdPASS) {
+        task_ = nullptr;
+        ESP_LOGE(TAG, "Failed to create heater control task");
+        triac.off();
+        return ESP_FAIL;
+    }
+
+    ESP_LOGI(TAG, "Heater manager initialized. Target: %.1f C",
+             PRODUCTION_TEMPERATURE_C);
+
+    return ESP_OK;
 }
 
 bool HeaterManager::setTargetTemperature(float target) {

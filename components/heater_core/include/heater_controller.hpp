@@ -6,6 +6,8 @@
 #include "heater_hw.hpp"
 #include "heater_safety.hpp"
 #include "pid_controller.hpp"
+#include "freertos/FreeRTOS.h"
+#include "freertos/portmacro.h"
 
 namespace alco::heater {
 
@@ -45,13 +47,17 @@ private:
     SafetyConfig   cfg_;
     float          kp_, ki_, kd_;                 // guarded by pidMtx_
     uint32_t       watchdog_;
+
     mutable std::mutex pidMtx_;
+    mutable std::mutex stateMtx_;
 
     std::atomic<bool>     running_{false};
     std::atomic<float>    power_{0.f};
     std::atomic<float>    target_{0.f};
     std::atomic<float>    temperature_{0.f};
+    portMUX_TYPE watchdogMux_ = portMUX_INITIALIZER_UNLOCKED;
     std::atomic<uint32_t> sinceStep_{0};
+    std::atomic<bool> watchdogTripped_{false};
 };
 
 } // namespace alco::heater

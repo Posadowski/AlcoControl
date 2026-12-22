@@ -8,6 +8,8 @@ extern "C" void app_main();
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_timer.h"
+#include "esp_log.h"
+#include "esp_err.h"
 
 #include "DS18B20Sensor.hpp"
 #include "GpioOneWireTempBus.hpp"
@@ -142,7 +144,12 @@ extern "C" void app_main() {
 
     // --- Heater ---
     static HeaterManager heater_manager;
-    heater_manager.init();
+
+    const esp_err_t err = heater_manager.init();
+    if (err != ESP_OK) {
+        ESP_LOGE("APP", "Heater manager initialization failed: %s",
+                esp_err_to_name(err));
+    }
     static HeaterControl heaterControl(heater_manager);
     static TelemetryStore telemetry;
 

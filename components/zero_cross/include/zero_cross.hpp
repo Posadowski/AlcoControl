@@ -3,6 +3,7 @@
 #include <cstdint>
 #include "driver/gpio.h"
 #include "esp_attr.h"
+#include "esp_err.h"
 
 #define ZERO_CROSS_PIN GPIO_NUM_27   // CHECK: must not be the DS18B20 pin
 
@@ -10,7 +11,7 @@ class ZeroCrossDetector {
 public:
     using Callback = void (*)(void* arg);   // called from the GPIO ISR, once per half-cycle
 
-    void init(Callback cb, void* arg);
+    esp_err_t  init(Callback cb, void* arg);
     uint32_t lastCrossUs() const { return lastUs_; }
 
 private:
